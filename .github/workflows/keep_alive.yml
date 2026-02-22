@@ -1,0 +1,49 @@
+name: Supabase Keep-Alive
+
+# ── Schedule ────────────────────────────────────────────────────
+# Runs every 24 hours at 00:00 UTC to prevent the Supabase free-tier
+# database from pausing due to inactivity.
+on:
+  schedule:
+    - cron: '0 0 * * *'   # Daily at midnight UTC
+
+  # Allow manual trigger from the GitHub Actions UI
+  workflow_dispatch:
+
+jobs:
+  ping:
+    name: Ping Supabase REST API
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      # ── 1. Ping the Supabase REST health endpoint ─────────────
+      # We query the `profiles` table with a row limit of 1.
+      # The anon key is sufficient — RLS will return 0 rows (correct),
+      # but the DB wakes up and registers activity.
+      - name: Ping Supabase
+        run: |
+          RESPONSE=$(curl --silent --show-error --fail \
+            --max-time 30 \
+            -X GET "${{ secrets.SUPABASE_URL }}/rest/v1/profiles?select=id&limit=1" \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Content-Type: application/json" \
+            -w "\n%{http_code}")
+
+          HTTP_STATUS=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          echo "HTTP Status: $HTTP_STATUS"
+          echo "Response: $BODY"
+
+          if [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 300 ]; then
+            echo "✅ Supabase ping successful."
+          else
+            echo "❌ Supabase ping failed with status $HTTP_STATUS"
+            exit 1
+          fi
+
+      # ── 2. Log timestamp ─────────────────────────────────────
+      - name: Log success
+        run: echo "Keep-alive completed at $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
